@@ -1,0 +1,3 @@
+Prompt sugerido para explicar la ruta de nodos:
+
+Explique la solución de distribución para Florida Bebidas en Heredia usando la notación de nodos. Considere que el nodo 0 representa el Centro de Distribución de Heredia y los nodos 1 al 10 representan los cantones: 1 Heredia, 2 Barva, 3 Santo Domingo, 4 Santa Bárbara, 5 San Rafael, 6 San Isidro, 7 Belén, 8 Flores, 9 San Pablo y 10 Sarapiquí. Para cada arco utilizado, indique cuántos camiones pasan, cuántos pallets transporta, cómo contribuye a satisfacer la demanda y por qué respeta la capacidad máxima de 24 pallets por camión.
