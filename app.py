@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import matplotlib.pyplot as plt
+import plotly.graph_objects as go
 from scipy.optimize import Bounds, LinearConstraint, milp
 
 
@@ -199,6 +200,23 @@ DIST_RAW = np.array([
     [5.0,  5.0,  7.0,  0.0, 12.0,  5.0,  9.0, 14.0, 10.0,  0.0, 71.0],
     [69.0,69.0, 67.0, 71.0, 65.0, 66.0, 63.0, 74.0, 70.0, 71.0,  0.0],
 ], dtype=float)
+
+
+# Coordenadas aproximadas SOLO para visualización de red.
+# La optimización usa únicamente la matriz de distancias oficial.
+POSICIONES = {
+    0: (0.00, 0.00),     # CD Heredia
+    1: (0.45, 0.10),     # Heredia
+    2: (-0.80, 0.45),    # Barva
+    3: (1.35, -0.10),    # Santo Domingo
+    4: (-1.55, 0.65),    # Santa Bárbara
+    5: (0.20, 0.95),     # San Rafael
+    6: (0.70, 1.45),     # San Isidro
+    7: (-1.20, -0.75),   # Belén
+    8: (-0.85, -0.35),   # Flores
+    9: (0.90, -0.05),    # San Pablo
+    10: (3.10, 1.75),    # Sarapiquí
+}
 
 AMPL_MOD = """# ============================================================
 # cvrp_heredia.mod – Capacitated Vehicle Routing Problem
@@ -542,6 +560,126 @@ def tab_camiones(result, capacity, velocidad, min_parada, min_pallet, jornada):
     )
 
 
+
+def tab_red_optima(result):
+    section("Visualización de la red óptima")
+    st.markdown(
+        """
+        <div class="note">
+        Esta visualización muestra los arcos que fueron seleccionados por el modelo MILP.
+        El grosor de cada línea aumenta cuando pasan más camiones por ese arco.
+        Al pasar el cursor sobre una línea se observan camiones, pallets y distancia.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if not result["success"]:
+        st.warning("No hay solución para visualizar.")
+        return
+
+    arcs_df = result["arcs"].copy()
+    if arcs_df.empty:
+        st.warning("La solución no contiene arcos seleccionados.")
+        return
+
+    fig = go.Figure()
+
+    for _, row in arcs_df.iterrows():
+        i = int(row["Desde nodo"])
+        j = int(row["Hacia nodo"])
+        x0, y0 = POSICIONES[i]
+        x1, y1 = POSICIONES[j]
+        trucks = int(row["Camiones y(i,j)"])
+        pallets = row["Pallets f(i,j)"]
+        dist_km = row["Distancia km"]
+
+        hover = (
+            f"<b>{row['Desde']} → {row['Hacia']}</b><br>"
+            f"Arco: {i} → {j}<br>"
+            f"Camiones: {trucks}<br>"
+            f"Pallets: {pallets}<br>"
+            f"Distancia: {dist_km} km<br>"
+            f"Km ponderados: {row['Km ponderados']} km"
+        )
+
+        fig.add_trace(
+            go.Scatter(
+                x=[x0, x1],
+                y=[y0, y1],
+                mode="lines",
+                line=dict(width=max(1.5, min(8, 1.4 * trucks)), color="rgba(31,55,99,0.55)"),
+                hoverinfo="text",
+                text=hover,
+                showlegend=False,
+            )
+        )
+
+    node_x = []
+    node_y = []
+    node_text = []
+    node_labels = []
+    node_sizes = []
+    for i, name in NODOS.items():
+        x, y = POSICIONES[i]
+        node_x.append(x)
+        node_y.append(y)
+        node_labels.append(str(i))
+        demand_value = DEMANDA_BASE.get(i, 0)
+        node_sizes.append(26 if i == 0 else 16 + demand_value / 7)
+        node_text.append(f"<b>Nodo {i}: {name}</b><br>Demanda base: {demand_value} pallets")
+
+    fig.add_trace(
+        go.Scatter(
+            x=node_x,
+            y=node_y,
+            mode="markers+text",
+            text=node_labels,
+            textposition="middle center",
+            marker=dict(
+                size=node_sizes,
+                color=["#C93638" if i == 0 else "#62C4DA" for i in NODOS],
+                line=dict(width=2, color="white"),
+            ),
+            hovertext=node_text,
+            hoverinfo="text",
+            showlegend=False,
+        )
+    )
+
+    fig.update_layout(
+        title="Red de distribución óptima según el modelo MILP",
+        height=600,
+        margin=dict(l=10, r=10, t=50, b=10),
+        plot_bgcolor="white",
+        xaxis=dict(visible=False),
+        yaxis=dict(visible=False),
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+    section("Tabla de arcos utilizados")
+    tabla = arcs_df[[
+        "Desde nodo", "Desde", "Hacia nodo", "Hacia",
+        "Camiones y(i,j)", "Pallets f(i,j)", "Distancia km",
+        "Km ponderados", "Utilización %"
+    ]].copy()
+    st.dataframe(tabla, hide_index=True, use_container_width=True)
+
+    csv = tabla.to_csv(index=False).encode("utf-8")
+    st.download_button(
+        "Descargar arcos óptimos en CSV",
+        csv,
+        "arcos_optimos_heredia.csv",
+        "text/csv",
+    )
+
+    st.info(
+        "Nota: las posiciones de los nodos son aproximadas para visualizar la red. "
+        "El modelo utiliza exclusivamente la matriz de distancias del caso."
+    )
+
+
 def tab_modelo():
     section("Modelo matemático AMPL")
     st.markdown(
@@ -655,10 +793,11 @@ def main():
     if "demand_df" not in st.session_state:
         st.session_state.demand_df = base_demand_df()
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
         "📊 Dashboard",
         "🏙️ Cantones",
         "🚛 Camiones",
+        "🕸️ Red Óptima",
         "📐 Modelo AMPL",
         "🏆 Óptimo",
     ])
@@ -697,9 +836,12 @@ def main():
         tab_camiones(result, capacity, velocidad, min_parada, min_pallet, jornada)
 
     with tab4:
-        tab_modelo()
+        tab_red_optima(result)
 
     with tab5:
+        tab_modelo()
+
+    with tab6:
         tab_optimo(result, demand_df, capacity)
 
 
